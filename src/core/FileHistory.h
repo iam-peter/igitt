@@ -7,6 +7,8 @@
 #include <QList>
 #include <QString>
 
+#include <utility>
+
 // One revision of a file, as `git log --follow` lists it.
 struct FileRevision
 {
@@ -29,8 +31,26 @@ struct TimelapseLine
     QString text;
     int lineNo = 0;      // not for Removed
     int revision = -1;   // index into the revisions the line was last changed in; -1 if unknown
-    QString sha;         // that commit
+    QString sha;         // that commit; of a Removed line, the one that had added it
     QString author;
+    // Where blame goes on from there: the line as that commit has it, in
+    // the file as it is named there, and the commit and the name blame
+    // looks at next, both empty where the file begins
+    int origLine = 0;
+    QString origPath;
+    QString previousSha;
+    QString previousPath;
+};
+
+// What a commit covered: the lines that were in the place of some of its
+// own, blamed in the commit before it.
+struct LayerBelow
+{
+    // The lines of the commit that came in that place, 1-based
+    int first = 0;
+    int count = 0;
+    // The lines they replaced; none where the commit only added
+    QList<TimelapseLine> lines;
 };
 
 // How the lines of a file go from one revision to the next: a run of
@@ -78,10 +98,24 @@ QList<FileRevision> loadFileRevisions(const GitRunner &git, const QString &path,
 // The file at `revisions[index]`, each line blamed to the revision that
 // last changed it and marked with what that revision did to it, against
 // the one before it as in the flow. With `withDeleted`, the lines it
-// removed are listed where they used to be. `runs` gets how the lines go
+// removed are listed where they used to be, each blamed to the revision
+// that had added it. `runs` gets how the lines go
 // from the revision before, as in the flow.
 QList<TimelapseLine> loadTimelapse(const GitRunner &git, const QList<FileRevision> &revisions, int index,
                                    bool withDeleted, QString *error = nullptr, QList<FlowRun> *runs = nullptr);
+
+// `path` as `sha` has it, each line with the commit that last changed it
+// (revision left unknown), or only the lines of `ranges`, each a first and
+// a last line, 1-based.
+QList<TimelapseLine> blameFile(const GitRunner &git, const QString &sha, const QString &path,
+                               const QList<std::pair<int, int>> &ranges = {}, QString *error = nullptr);
+
+// What the commit of `line` (as blameFile() gives it) replaced where that
+// line is: the change it made there to the file blame looks at next, and
+// the lines that change took out, blamed in turn, their revisions as in
+// `revisions` where they are among them.
+LayerBelow loadLayerBelow(const GitRunner &git, const QList<FileRevision> &revisions, const TimelapseLine &line,
+                          QString *error = nullptr);
 
 // Where a line (0-based, fractional within it) of one revision is in the
 // next, by the runs between them (`forward`), or in the one before: a

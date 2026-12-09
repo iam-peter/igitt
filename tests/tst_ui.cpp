@@ -395,6 +395,37 @@ private slots:
             QTRY_COMPARE(lines->property("contentY").toReal(), lines->property("originY").toReal());
             screenshot(lapseWindow, u"timelapse-flow"_s);
         }
+        // Layers: peeling a line shows, above it, what its commit replaced
+        {
+            const int rows = lapse->rowCount();
+            for (int row = 0; row < rows && lapse->rowCount() == rows; ++row) {
+                if (lapse->data(lapse->index(row), Timelapse::BottomRole).toBool())
+                    continue;
+                lapse->peel(row);
+                QTRY_VERIFY(!lapse->busy());
+            }
+            QVERIFY(lapse->rowCount() > rows);
+            int below = 0;
+            while (lapse->data(lapse->index(below), Timelapse::DepthRole).toInt() == 0)
+                ++below;
+            int opener = below;
+            while (lapse->data(lapse->index(opener), Timelapse::DepthRole).toInt() > 0)
+                ++opener;
+            QVERIFY(lapse->data(lapse->index(opener), Timelapse::PeeledRole).toBool());
+            auto *lines = findItem(lapseWindow->contentItem(), u"timelapseLines"_s);
+            QVERIFY(QMetaObject::invokeMethod(lines, "center", Q_ARG(qreal, below)));
+            QVERIFY(QQuickTest::qWaitForPolish(lapseWindow));
+            screenshot(lapseWindow, u"timelapse-layers"_s);
+            // The arrow before the line puts its commit back
+            QQuickItem *arrow = nullptr;
+            for (QQuickItem *item : findItems(lines, u"peel"_s)) {
+                if (item->parentItem()->parentItem()->property("index").toInt() == opener)
+                    arrow = item;
+            }
+            QVERIFY(arrow);
+            clickItem(lapseWindow, arrow);
+            QTRY_COMPARE(lapse->rowCount(), rows);
+        }
         // Like dragging the slider and toggling, then closing mid-load.
         for (int r = 0; r < lapse->revisionCount(); ++r) {
             lapse->setRevision(r);
@@ -2681,6 +2712,82 @@ private slots:
     // as it is saved.
     // A diff on display keeps its text when the theme changes: the lines
     // laid out before drew nothing of it after.
+    // A deleted line names the revision that had added it, a click away;
+    // hidden, the deleted lines leave a seam that opens and closes by
+    // itself.
+    void followsDeletedLinesInTheTimelapse()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const GitRunner runner(dir.path());
+        const auto commit = [&](const QByteArray &content, const QString &message) {
+            QFile file(dir.filePath(u"f.txt"_s));
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            file.write(content);
+            file.close();
+            QVERIFY(runner.run({u"add"_s, u"-A"_s}).ok());
+            QVERIFY(runner.run({u"commit"_s, u"-q"_s, u"-m"_s, message}).ok());
+        };
+        QVERIFY(runner.run({u"init"_s, u"-q"_s, u"-b"_s, u"main"_s}).ok());
+        commit("a\nb\nc\nd\ne\n", u"Create"_s);
+        commit("a\nb\nd\ne\n", u"Drop c"_s);
+
+        QQmlApplicationEngine engine;
+        engine.setInitialProperties({{u"workDir"_s, dir.path()}, {u"path"_s, u"f.txt"_s},
+                                     {u"monoFont"_s, QFontDatabase::systemFont(QFontDatabase::FixedFont)}});
+        engine.loadFromModule("Igitt", "TimelapseWindow");
+        QCOMPARE(engine.rootObjects().size(), 1);
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *lapse = window->findChild<Timelapse *>();
+        QVERIFY(lapse);
+        QTRY_VERIFY(!lapse->busy() && lapse->rowCount() == 5);
+        QCOMPARE(lapse->revision(), 1);
+        auto *lines = findItem(window->contentItem(), u"timelapseLines"_s);
+        QVERIFY(lines);
+        // The part named `part` of row `row`
+        const auto partOf = [&](int row, const QString &part) -> QQuickItem * {
+            QQuickItem *item = nullptr;
+            QMetaObject::invokeMethod(lines, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, item), Q_ARG(int, row));
+            return item ? findItem(item, part) : nullptr;
+        };
+
+        // c, deleted here, was added by the first revision: there it goes
+        QVERIFY(lapse->data(lapse->index(2), Timelapse::DeletedRole).toBool());
+        QQuickItem *blame = nullptr;
+        QTRY_VERIFY((blame = partOf(2, u"blame"_s)));
+        QVERIFY(blame->property("text").toString().endsWith("Ada Lovelace"_L1));
+        clickItem(window, blame);
+        QTRY_COMPARE(lapse->revision(), 0);
+        QTRY_VERIFY(!lapse->busy() && lapse->rowCount() == 5);
+
+        // Hidden, it leaves a seam before d
+        lapse->setRevision(1);
+        QTRY_VERIFY(!lapse->busy() && lapse->revision() == 1 && lapse->rowCount() == 5);
+        lapse->setShowDeleted(false);
+        QCOMPARE(lapse->rowCount(), 4);
+        QQuickItem *seam = nullptr;
+        QTRY_VERIFY((seam = partOf(2, u"seam"_s)));
+        QVERIFY(!partOf(1, u"seam"_s));
+        QVERIFY(QQuickTest::qWaitForPolish(window));
+        QTest::mouseClick(window, Qt::LeftButton, {}, seam->mapToScene({40, 1}).toPoint());
+        QTRY_COMPARE(lapse->rowCount(), 5);
+        // The seam took the click, not the blame below it
+        QCOMPARE(lapse->revision(), 1);
+        QVERIFY(lapse->data(lapse->index(2), Timelapse::OpenSeamRole).toBool());
+        QCOMPARE(lapse->data(lapse->index(2), Timelapse::TextRole).toString(), u"c"_s);
+        // and closes from the line itself
+        QVERIFY(QQuickTest::qWaitForPolish(window));
+        QQuickItem *close = nullptr;
+        QTRY_VERIFY((close = partOf(2, u"lineNo"_s)) && close->property("text").toString() == u"−"_s);
+        clickItem(window, close);
+        QTRY_COMPARE(lapse->rowCount(), 4);
+        QTRY_VERIFY(partOf(2, u"seam"_s));
+        screenshot(window, u"timelapse-seam"_s);
+        window->close();
+    }
+
     void keepsDiffTextAcrossThemes()
     {
         Themes *themes = Themes::instance();

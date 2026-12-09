@@ -11,6 +11,12 @@ import IgittStyle as Styles
 // changed it, shaded by age, with the lines this revision added, changed
 // and removed in green, orange and red, as in its flow.
 //
+// A deleted line names the revision that had added it, a click away like
+// any other. The arrow before a line peels its commit off there: what it
+// replaced shows above, struck out and indented, to peel in turn. With
+// the deleted lines hidden, a red seam is left where they were, which
+// opens on a click.
+//
 // The time-lapse window shows it, and so does the History mode, below the
 // graph, as its view of a file (embedded): with a way to a window of its
 // own, and out again.
@@ -490,13 +496,29 @@ Item {
                     required property string author
                     required property real age
                     required property int change // LineChange: kept, removed, added, changed
+                    required property int depth // the layers below the file
+                    required property bool peeled
+                    required property bool lowest
+                    required property int seam
+                    required property bool openSeam
+                    required property int index
+
+                    // Has an origin to go to and to peel
+                    readonly property bool blamed: line.shortSha !== ""
 
                     width: lines.contentWidth
                     height: metrics.height + 4
-                    color: [Qt.alpha(view.ageColor, 0.06 * line.age),
-                            Styles.TokenInterface.semantics.diff_removed,
-                            Styles.TokenInterface.semantics.diff_added,
-                            Styles.TokenInterface.semantics.diff_changed][line.change]
+                    // A layer below, not of this revision's doing: grey
+                    color: line.depth > 0 && line.change === 0
+                           ? Qt.alpha(Styles.TokenInterface.semantics.text_muted, 0.14)
+                           : [Qt.alpha(view.ageColor, 0.06 * line.age),
+                              Styles.TokenInterface.semantics.diff_removed,
+                              Styles.TokenInterface.semantics.diff_added,
+                              Styles.TokenInterface.semantics.diff_changed][line.change]
+
+                    HoverHandler {
+                        id: rowHover
+                    }
 
                     Row {
                         anchors.verticalCenter: parent.verticalCenter
@@ -508,11 +530,42 @@ Item {
                             height: line.height
                             color: Qt.alpha(view.ageColor, 0.1 + 0.85 * line.age)
                         }
-                        // Blame: click to go to that revision.
+                        // Peels the line's commit off, or puts it back
+                        Item {
+                            objectName: "peel"
+                            width: 18
+                            height: line.height
+
+                            Icon {
+                                anchors.centerIn: parent
+                                visible: line.blamed && (line.peeled || rowHover.hovered)
+                                name: line.peeled ? "chevron-down" : "chevron-right"
+                                size: 14
+                                opacity: line.lowest ? 0.25 : peelHover.hovered || line.peeled ? 1 : 0.6
+                                color: Styles.TokenInterface.semantics.text_default
+                            }
+                            HoverHandler {
+                                id: peelHover
+                                enabled: line.blamed
+                                cursorShape: line.lowest ? Qt.ArrowCursor : Qt.PointingHandCursor
+                            }
+                            TapHandler {
+                                enabled: line.blamed && !line.lowest
+                                onTapped: lapse.peel(line.index)
+                            }
+                            ToolTip.visible: peelHover.hovered
+                            ToolTip.delay: 500
+                            ToolTip.text: line.lowest ? qsTr("Nothing below: %1 added this where nothing was").arg(line.shortSha)
+                                          : line.peeled ? qsTr("Hide what %1 replaced here").arg(line.shortSha)
+                                          : qsTr("Show what %1 replaced here").arg(line.shortSha)
+                        }
+                        // Blame: click to go to that revision; of a deleted
+                        // line, the one that had added it.
                         Label {
+                            objectName: "blame"
                             width: 210
                             leftPadding: 6
-                            text: line.deleted ? qsTr("deleted here") : `${line.shortSha}  ${line.author}`
+                            text: line.blamed ? `${line.shortSha}  ${line.author}` : qsTr("deleted here")
                             font.family: view.monoFont.family
                             font.pointSize: view.monoFont.pointSize - 1
                             elide: Text.ElideRight
@@ -529,12 +582,42 @@ Item {
                             }
                         }
                         Label {
+                            objectName: "lineNo"
                             width: 50
                             rightPadding: 8
                             horizontalAlignment: Text.AlignRight
-                            text: line.deleted ? "" : line.lineNo
+                            text: line.deleted ? (line.openSeam ? "−" : "") : line.lineNo
                             font: view.monoFont
                             color: Styles.TokenInterface.semantics.text_muted
+
+                            HoverHandler {
+                                id: closeHover
+                                enabled: line.openSeam
+                                cursorShape: Qt.PointingHandCursor
+                            }
+                            TapHandler {
+                                enabled: line.openSeam
+                                onTapped: lapse.toggleSeam(line.index)
+                            }
+                            ToolTip.visible: closeHover.hovered
+                            ToolTip.delay: 500
+                            ToolTip.text: qsTr("Hide these deleted lines again")
+                        }
+                        // A step in for each layer down
+                        Item {
+                            width: 16 * line.depth
+                            height: line.height
+
+                            Repeater {
+                                model: line.depth
+                                Rectangle {
+                                    required property int index
+                                    x: 16 * index + 5
+                                    width: 2
+                                    height: line.height
+                                    color: Qt.alpha(Styles.TokenInterface.semantics.text_muted, 0.5)
+                                }
+                            }
                         }
                         Text {
                             text: line.text.replace(/\t/g, "    ")
@@ -545,6 +628,54 @@ Item {
                             color: Styles.TokenInterface.semantics.text_default
                         }
                     }
+
+                    // Where deleted lines are hidden before this line
+                    Rectangle {
+                        objectName: "seam"
+                        visible: line.seam > 0
+                        width: parent.width
+                        height: 2
+                        color: Styles.TokenInterface.semantics.danger_default
+
+                        Item {
+                            y: -3
+                            width: lines.width
+                            height: 8
+
+                            HoverHandler {
+                                id: seamHover
+                                cursorShape: Qt.PointingHandCursor
+                            }
+                            // Alone: not the blame below it as well
+                            TapHandler {
+                                gesturePolicy: TapHandler.WithinBounds
+                                onTapped: lapse.toggleSeam(line.index)
+                            }
+                            ToolTip.visible: seamHover.hovered
+                            ToolTip.delay: 300
+                            ToolTip.text: qsTr("%n line(s) deleted here: click to show", "", line.seam)
+                        }
+                    }
+                }
+
+                // The lines deleted at the end of the file, hidden
+                footer: Rectangle {
+                    objectName: "seamAtEnd"
+                    width: lines.contentWidth
+                    height: lapse.seamAtEnd > 0 ? 6 : 0
+                    visible: height > 0
+                    color: Styles.TokenInterface.semantics.danger_default
+
+                    HoverHandler {
+                        id: endSeamHover
+                        cursorShape: Qt.PointingHandCursor
+                    }
+                    TapHandler {
+                        onTapped: lapse.toggleSeam(lapse.changes.length)
+                    }
+                    ToolTip.visible: endSeamHover.hovered
+                    ToolTip.delay: 300
+                    ToolTip.text: qsTr("%n line(s) deleted here: click to show", "", lapse.seamAtEnd)
                 }
             }
 

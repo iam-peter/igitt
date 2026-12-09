@@ -165,20 +165,14 @@ QList<FlowStep> loadFileFlow(const GitRunner &git, const QList<FileRevision> &re
     return steps;
 }
 
-QList<TimelapseLine> loadTimelapse(const GitRunner &git, const QList<FileRevision> &revisions, int index,
-                                   bool withDeleted, QString *error, QList<FlowRun> *runs)
+QList<TimelapseLine> blameFile(const GitRunner &git, const QString &sha, const QString &path,
+                               const QList<std::pair<int, int>> &ranges, QString *error)
 {
+    QStringList args{QStringLiteral("blame"), QStringLiteral("--porcelain")};
+    for (const auto &[first, last] : ranges)
+        args += {QStringLiteral("-L"), QStringLiteral("%1,%2").arg(first).arg(last)};
+    const GitResult blame = git.run(args + QStringList{sha, QStringLiteral("--"), path});
     QList<TimelapseLine> lines;
-    if (index < 0 || index >= revisions.size())
-        return lines;
-    const FileRevision &revision = revisions[index];
-
-    QHash<QString, int> indexBySha;
-    for (int i = 0; i < revisions.size(); ++i)
-        indexBySha.insert(revisions[i].sha, i);
-
-    const GitResult blame = git.run({QStringLiteral("blame"), QStringLiteral("--porcelain"), revision.sha,
-                                     QStringLiteral("--"), revision.path});
     if (!blame.ok()) {
         if (error)
             *error = blame.errorText();
@@ -186,32 +180,124 @@ QList<TimelapseLine> loadTimelapse(const GitRunner &git, const QList<FileRevisio
     }
 
     // Porcelain: "<sha> <orig> <final> [<count>]", headers the first time a
-    // commit appears, then the line itself after a tab.
-    static const QRegularExpression header(QStringLiteral("^([0-9a-f]{40,64}) \\d+ (\\d+)"));
-    QHash<QString, QString> authors;
-    QString sha;
+    // commit appears (its file names again wherever it has several), then
+    // the line itself after a tab.
+    struct Commit
+    {
+        QString author;
+        QString path;
+        QString previousSha;
+        QString previousPath;
+    };
+    static const QRegularExpression header(QStringLiteral("^([0-9a-f]{40,64}) (\\d+) (\\d+)"));
+    QHash<QString, Commit> commits;
+    QString current;
+    int origLine = 0;
     int lineNo = 0;
     for (const QByteArray &raw : blame.out.split('\n')) {
         if (raw.startsWith('\t')) {
+            const Commit commit = commits.value(current);
             TimelapseLine line;
             line.text = QString::fromUtf8(raw.mid(1));
             line.lineNo = lineNo;
-            line.sha = sha;
-            line.revision = indexBySha.value(sha, -1);
-            line.author = authors.value(sha);
+            line.sha = current;
+            line.author = commit.author;
+            line.origLine = origLine;
+            line.origPath = commit.path;
+            line.previousSha = commit.previousSha;
+            line.previousPath = commit.previousPath;
             lines.append(line);
             continue;
         }
         if (raw.startsWith("author ")) {
-            authors.insert(sha, QString::fromUtf8(raw.mid(7)));
+            commits[current].author = QString::fromUtf8(raw.mid(7));
+            continue;
+        }
+        if (raw.startsWith("filename ")) {
+            commits[current].path = QString::fromUtf8(raw.mid(9));
+            continue;
+        }
+        if (raw.startsWith("previous ")) {
+            const qsizetype space = raw.indexOf(' ', 9);
+            commits[current].previousSha = QString::fromLatin1(raw.mid(9, space - 9));
+            commits[current].previousPath = QString::fromUtf8(raw.mid(space + 1));
             continue;
         }
         const QRegularExpressionMatch m = header.match(QString::fromLatin1(raw));
         if (m.hasMatch()) {
-            sha = m.captured(1);
-            lineNo = m.captured(2).toInt();
+            current = m.captured(1);
+            origLine = m.captured(2).toInt();
+            lineNo = m.captured(3).toInt();
         }
     }
+    return lines;
+}
+
+namespace {
+
+QHash<QString, int> revisionsBySha(const QList<FileRevision> &revisions)
+{
+    QHash<QString, int> indexBySha;
+    for (int i = 0; i < revisions.size(); ++i)
+        indexBySha.insert(revisions[i].sha, i);
+    return indexBySha;
+}
+
+} // namespace
+
+LayerBelow loadLayerBelow(const GitRunner &git, const QList<FileRevision> &revisions, const TimelapseLine &line,
+                          QString *error)
+{
+    LayerBelow layer;
+    layer.first = line.origLine;
+    layer.count = 1;
+    if (line.sha.isEmpty() || line.previousSha.isEmpty())
+        return layer; // the file begins there
+    const GitResult diff = git.run(QStringList{QStringLiteral("diff"), QStringLiteral("-U0")} + diffFormatArgs()
+                                   + QStringList{line.previousSha + QLatin1Char(':') + line.previousPath,
+                                                 line.sha + QLatin1Char(':') + line.origPath});
+    if (!diff.ok()) {
+        if (error)
+            *error = diff.errorText();
+        return layer;
+    }
+    const QList<FileDiff> files = parseDiff(diff.out);
+    if (files.isEmpty())
+        return layer;
+    for (const DiffHunk &hunk : files.first().hunks) {
+        if (line.origLine < hunk.newStart || line.origLine >= hunk.newStart + hunk.newCount)
+            continue;
+        layer.first = hunk.newStart;
+        layer.count = hunk.newCount;
+        if (hunk.oldCount == 0)
+            break; // only added
+        layer.lines = blameFile(git, line.previousSha, line.previousPath,
+                                {{hunk.oldStart, hunk.oldStart + hunk.oldCount - 1}}, error);
+        const QHash<QString, int> indexBySha = revisionsBySha(revisions);
+        for (TimelapseLine &below : layer.lines)
+            below.revision = indexBySha.value(below.sha, -1);
+        break;
+    }
+    return layer;
+}
+
+QList<TimelapseLine> loadTimelapse(const GitRunner &git, const QList<FileRevision> &revisions, int index,
+                                   bool withDeleted, QString *error, QList<FlowRun> *runs)
+{
+    if (index < 0 || index >= revisions.size())
+        return {};
+    const FileRevision &revision = revisions[index];
+    const QHash<QString, int> indexBySha = revisionsBySha(revisions);
+
+    QString failure;
+    QList<TimelapseLine> lines = blameFile(git, revision.sha, revision.path, {}, &failure);
+    if (!failure.isEmpty()) {
+        if (error)
+            *error = failure;
+        return lines;
+    }
+    for (TimelapseLine &line : lines)
+        line.revision = indexBySha.value(line.sha, -1);
 
     // The first revision adds the whole file
     if (index == 0) {
@@ -230,7 +316,7 @@ QList<TimelapseLine> loadTimelapse(const GitRunner &git, const QList<FileRevisio
                                    + QStringList{previous.sha + QLatin1Char(':') + previous.path,
                                                  revision.sha + QLatin1Char(':') + revision.path});
     QHash<int, LineChange> changes;
-    QMap<int, QStringList> deletedBefore;
+    QMap<int, QList<TimelapseLine>> deletedBefore;
     const QList<FileDiff> files = parseDiff(diff.out);
     if (runs) {
         const QList<DiffHunk> hunks = files.isEmpty() ? QList<DiffHunk>() : files.first().hunks;
@@ -251,8 +337,13 @@ QList<TimelapseLine> loadTimelapse(const GitRunner &git, const QList<FileRevisio
                     changes.insert(line.newLine, added < paired && edited[added] ? LineChange::Changed : LineChange::Added);
                     ++added;
                 } else if (line.kind == DiffLine::Removed) {
-                    if (!(removed < paired && edited[removed]))
-                        deletedBefore[first + std::min(removed, paired)].append(QString::fromUtf8(line.content));
+                    if (!(removed < paired && edited[removed])) {
+                        TimelapseLine deleted;
+                        deleted.change = LineChange::Removed;
+                        deleted.text = QString::fromUtf8(line.content);
+                        deleted.lineNo = line.oldLine; // for its blame, below
+                        deletedBefore[first + std::min(removed, paired)].append(deleted);
+                    }
                     ++removed;
                 }
             }
@@ -263,16 +354,30 @@ QList<TimelapseLine> loadTimelapse(const GitRunner &git, const QList<FileRevisio
     if (!withDeleted || deletedBefore.isEmpty())
         return lines;
 
+    // Who had added the lines removed: their blame in the revision before
+    QList<std::pair<int, int>> ranges;
+    for (const QList<TimelapseLine> &group : std::as_const(deletedBefore)) {
+        for (const TimelapseLine &deleted : group) {
+            if (!ranges.isEmpty() && ranges.last().second + 1 == deleted.lineNo)
+                ++ranges.last().second;
+            else
+                ranges.append({deleted.lineNo, deleted.lineNo});
+        }
+    }
+    QHash<int, TimelapseLine> origins;
+    for (const TimelapseLine &origin : blameFile(git, previous.sha, previous.path, ranges))
+        origins.insert(origin.lineNo, origin);
+
     QList<TimelapseLine> merged;
     merged.reserve(lines.size() + deletedBefore.size());
     const auto addDeleted = [&](int position) {
-        for (const QString &text : deletedBefore.value(position)) {
-            TimelapseLine line;
+        for (const TimelapseLine &deleted : deletedBefore.value(position)) {
+            // Unknown, should the blame have failed
+            TimelapseLine line = origins.value(deleted.lineNo);
+            line.revision = line.sha.isEmpty() ? -1 : indexBySha.value(line.sha, -1);
             line.change = LineChange::Removed;
-            line.text = text;
-            line.revision = index;
-            line.sha = revision.sha;
-            line.author = revision.author;
+            line.text = deleted.text;
+            line.lineNo = 0;
             merged.append(line);
         }
     };

@@ -11,6 +11,12 @@
 // that last changed it, the lines this revision added and changed
 // highlighted and, optionally, the ones it deleted. git runs off the UI
 // thread.
+//
+// The file is the top of a stack of layers: peel() lifts the commit of a
+// line off where that line is and shows, in rows of their own above it,
+// the lines that commit replaced, blamed in turn, which peel further. The
+// lines the revision deleted are such a layer too; hidden, they leave a
+// seam before the row they were at, which toggleSeam() opens by itself.
 class Timelapse : public QAbstractListModel
 {
     Q_OBJECT
@@ -35,6 +41,8 @@ class Timelapse : public QAbstractListModel
     // The rows before which the revision removed lines that are not shown,
     // as deleted lines are hidden
     Q_PROPERTY(QList<int> hiddenRemovals READ hiddenRemovals NOTIFY changesChanged)
+    // The deleted lines hidden after the last row
+    Q_PROPERTY(int seamAtEnd READ seamAtEnd NOTIFY changesChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
 
@@ -48,6 +56,11 @@ public:
         AuthorRole,
         AgeRole, // 0 for the oldest revision, 1 for the newest
         ChangeRole, // what the revision on display did to the line, a LineChange
+        DepthRole,  // the layers the row is below the file: 0 a line of it
+        PeeledRole, // the layer below the line is shown
+        BottomRole, // there is none: its commit only added there
+        SeamRole,   // the deleted lines hidden before the row
+        OpenSeamRole, // a deleted line shown by its seam alone
     };
 
     explicit Timelapse(QObject *parent = nullptr);
@@ -70,6 +83,14 @@ public:
     QString error() const { return m_error; }
     QList<int> changes() const { return m_changes; }
     QList<int> hiddenRemovals() const { return m_hiddenRemovals; }
+    int seamAtEnd() const { return int(m_hiddenAtEnd.size()); }
+
+    // Shows what the commit of the row's line replaced there, or hides it
+    // again, with all that was peeled below it.
+    Q_INVOKABLE void peel(int row);
+    // Shows the deleted lines hidden before `row` (after the last one:
+    // the row count), or, on one of them, hides them again.
+    Q_INVOKABLE void toggleSeam(int row);
 
     // Rows and the lines of the file, which differ by the deleted lines
     // shown: the line (0-based, fractional as the row) a row is at, a
@@ -114,8 +135,38 @@ private:
     int m_flowGeneration = 0; // drops a flow of revisions no longer shown
     int m_revision = -1;
     bool m_showDeleted = true;
+    // A row: a line of the file, or one of a layer below it
+    struct Row : TimelapseLine
+    {
+        int id = 0;
+        int depth = 0;
+        int block = 0; // the layer it was shown with; 0: with the revision
+        QList<TimelapseLine> hidden; // the deleted lines hidden before it
+    };
+    // A layer shown, or known to be empty: what the lines `first`...
+    // of `sha`, rows of the layer `parent`, replaced
+    struct Block
+    {
+        int id = 0;
+        int parent = 0;
+        bool seam = false; // deleted lines, of no line
+        QString sha;
+        QString path;
+        int first = 0;
+        int count = 0;
+        bool empty = false;
+    };
+    const Block *blockOf(const Row &row) const;
+    bool isWithin(int block, int ancestor) const;
+    void removeBlock(int id);
+    void insertRows(int at, const QList<TimelapseLine> &lines, int depth, int block);
+    void reindex();
+
     QList<TimelapseLine> m_allLines; // deleted ones included, whether shown or not
-    QList<TimelapseLine> m_lines;
+    QList<Row> m_lines;
+    QList<TimelapseLine> m_hiddenAtEnd;
+    QList<Block> m_blocks;
+    int m_nextId = 1;
     QList<int> m_changes;
     QList<int> m_hiddenRemovals;
     QList<int> m_lineOfRow; // the lines before each row

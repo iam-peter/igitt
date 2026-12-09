@@ -69,6 +69,11 @@ private slots:
         QCOMPARE(lines[3].change, LineChange::Removed);
         QCOMPARE(lines[3].text, u"delta"_s);
         QCOMPARE(lines[4].text, u"DELTA"_s);
+        // Blamed to the revision that had added it, not the one removing it
+        QCOMPARE(lines[3].revision, 0);
+        QCOMPARE(lines[3].author, u"Ann"_s);
+        QCOMPARE(lines[3].sha, revisions[0].sha);
+        QCOMPARE(lines[3].origLine, 4);
         // The line edited is shown once, as changed
         QVERIFY(std::none_of(lines.cbegin(), lines.cend(), [](const TimelapseLine &l) { return l.text == "beta"_L1; }));
 
@@ -76,9 +81,38 @@ private slots:
         lines = loadTimelapse(m_git, revisions, 2, true);
         QCOMPARE(lines.first().change, LineChange::Removed);
         QCOMPARE(lines.first().text, u"alpha"_s);
+        QCOMPARE(lines.first().revision, 0);
+        QCOMPARE(lines.first().origPath, u"f.txt"_s);
         QCOMPARE(lines[1].revision, 1);
         QVERIFY(std::all_of(lines.cbegin() + 1, lines.cend(),
                             [](const TimelapseLine &l) { return l.change == LineChange::Kept; }));
+    }
+
+    // Below a line is what its commit replaced there, blamed in turn, down
+    // to where the file begins.
+    void findsTheLayerBelowALine()
+    {
+        const QList<FileRevision> revisions = loadFileRevisions(m_git, u"g.txt"_s);
+        const QList<TimelapseLine> lines = loadTimelapse(m_git, revisions, 2, false);
+        QCOMPARE(lines[0].text, u"beta 2"_s);
+        QCOMPARE(lines[0].origLine, 2);
+        QCOMPARE(lines[0].origPath, u"f.txt"_s);
+        QCOMPARE(lines[0].previousSha, revisions[0].sha);
+        LayerBelow below = loadLayerBelow(m_git, revisions, lines[0]);
+        QCOMPARE(below.first, 2);
+        QCOMPARE(below.count, 1);
+        QCOMPARE(below.lines.size(), 1);
+        QCOMPARE(below.lines[0].text, u"beta"_s);
+        QCOMPARE(below.lines[0].author, u"Ann"_s);
+        QCOMPARE(below.lines[0].revision, 0);
+        // The file begins there
+        QVERIFY(below.lines[0].previousSha.isEmpty());
+        QVERIFY(loadLayerBelow(m_git, revisions, below.lines[0]).lines.isEmpty());
+        // zeta was only added
+        QCOMPARE(lines[4].text, u"zeta"_s);
+        below = loadLayerBelow(m_git, revisions, lines[4]);
+        QVERIFY(below.lines.isEmpty());
+        QCOMPARE(below.first, 6);
     }
 
     // Each revision's lines against the one before: kept or changed from
@@ -202,6 +236,41 @@ private slots:
         lapse.setShowDeleted(false);
         QCOMPARE(lapse.changes(), (QList<int>{kept, changed, kept, added, kept, added}));
         QCOMPARE(lapse.hiddenRemovals(), QList<int>{3});
+
+        // The hidden lines leave a seam before DELTA, opened by itself
+        QCOMPARE(lapse.data(lapse.index(3), Timelapse::SeamRole).toInt(), 1);
+        lapse.toggleSeam(3);
+        QCOMPARE(lapse.rowCount(), 7);
+        QCOMPARE(lapse.data(lapse.index(3), Timelapse::TextRole).toString(), u"delta"_s);
+        QVERIFY(lapse.data(lapse.index(3), Timelapse::OpenSeamRole).toBool());
+        QCOMPARE(lapse.data(lapse.index(3), Timelapse::RevisionRole).toInt(), 0);
+        QCOMPARE(lapse.data(lapse.index(4), Timelapse::SeamRole).toInt(), 0);
+        QVERIFY(lapse.hiddenRemovals().isEmpty());
+        QCOMPARE(lapse.rowOf(3), 4.0);
+        lapse.toggleSeam(3);
+        QCOMPARE(lapse.rowCount(), 6);
+        QCOMPARE(lapse.hiddenRemovals(), QList<int>{3});
+
+        // Peeled, beta 2 shows the line it replaced above it, which is
+        // where the file begins
+        QVERIFY(!lapse.data(lapse.index(1), Timelapse::BottomRole).toBool());
+        lapse.peel(1);
+        QTRY_VERIFY(!lapse.busy() && lapse.rowCount() == 7);
+        QCOMPARE(lapse.data(lapse.index(1), Timelapse::TextRole).toString(), u"beta"_s);
+        QCOMPARE(lapse.data(lapse.index(1), Timelapse::DepthRole).toInt(), 1);
+        QCOMPARE(lapse.data(lapse.index(1), Timelapse::AuthorRole).toString(), u"Ann"_s);
+        QVERIFY(lapse.data(lapse.index(1), Timelapse::BottomRole).toBool());
+        QVERIFY(lapse.data(lapse.index(2), Timelapse::PeeledRole).toBool());
+        QCOMPARE(lapse.changes(), (QList<int>{kept, kept, changed, kept, added, kept, added}));
+        QCOMPARE(lapse.rowOf(1), 2.0);
+        QCOMPARE(lapse.hiddenRemovals(), QList<int>{4});
+        lapse.peel(2);
+        QCOMPARE(lapse.rowCount(), 6);
+        QVERIFY(!lapse.data(lapse.index(1), Timelapse::PeeledRole).toBool());
+        // Nothing below a line only added
+        lapse.peel(5);
+        QTRY_VERIFY(!lapse.busy() && lapse.data(lapse.index(5), Timelapse::BottomRole).toBool());
+        QCOMPARE(lapse.rowCount(), 6);
         lapse.setShowDeleted(true);
 
         lapse.setRevision(0);
