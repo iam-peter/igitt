@@ -172,6 +172,15 @@ Item {
                     ToolTip.text: qsTr("Show how the lines flow from revision to revision, each revision with its own changes on its bar: added in green, edited in orange, removed in red")
                 }
                 CheckBox {
+                    id: showTrail
+                    objectName: "showTrail"
+                    styles: [Styles.ToggleStyle.small]
+                    text: qsTr("Trail")
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 500
+                    ToolTip.text: qsTr("Follow the blame back from this revision: click a line to bring in the commit that last changed it, then a line of that commit for the blame of the file before it")
+                }
+                CheckBox {
                     id: evenSpacing
                     styles: [Styles.ToggleStyle.small]
                     text: qsTr("Even spacing")
@@ -403,9 +412,26 @@ Item {
             color: Styles.TokenInterface.semantics.danger_default
         }
 
+        // In place of the lines: the blame of this revision, followed back
+        Loader {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            active: showTrail.checked
+            visible: active
+            sourceComponent: BlameTrailView {
+                objectName: "blameTrail"
+                workDir: view.workDir
+                monoFont: view.monoFont
+                sha: view.current ? view.current.sha : ""
+                path: view.current ? view.current.path : ""
+                active: view.active
+            }
+        }
+
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            visible: !showTrail.checked
             spacing: 0
 
             ListView {

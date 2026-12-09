@@ -1,4 +1,5 @@
 #include "core/FileHistory.h"
+#include "models/BlameTrailPanel.h"
 #include "models/Timelapse.h"
 
 #include <QFile>
@@ -287,6 +288,71 @@ private slots:
         lapse.setPath(u"missing.txt"_s);
         QTRY_VERIFY(!lapse.error().isEmpty());
         QCOMPARE(lapse.revisionCount(), 0);
+    }
+
+    // The way back from a line: its commit, as a change to the file blame
+    // looks at next, and from a line that commit removed, the blame of
+    // that file.
+    void followsABlameBackPanelByPanel()
+    {
+        const QList<FileRevision> revisions = loadFileRevisions(m_git, u"g.txt"_s);
+        const auto load = [this](BlameTrailPanel &panel, BlameTrailPanel::Kind kind, const QString &sha,
+                                 const QString &path, int line) {
+            panel.setProperty("workDir", m_dir.path());
+            panel.setProperty("kind", kind);
+            panel.setProperty("sha", sha);
+            panel.setProperty("path", path);
+            panel.setProperty("line", line);
+            panel.componentComplete();
+        };
+        const auto text = [](const BlameTrailPanel &panel, int row, int role = BlameTrailPanel::TextRole) {
+            return panel.data(panel.index(row), role);
+        };
+
+        BlameTrailPanel blame;
+        load(blame, BlameTrailPanel::Blame, revisions[2].sha, u"g.txt"_s, 3);
+        QTRY_VERIFY(!blame.busy() && blame.rowCount() == 5);
+        QCOMPARE(blame.focusRow(), 2);
+        QCOMPARE(blame.subject(), u"Rename and drop alpha"_s);
+        QCOMPARE(text(blame, 2).toString(), u"DELTA"_s);
+        QCOMPARE(text(blame, 2, BlameTrailPanel::ShaRole).toString(), revisions[1].sha);
+        QCOMPARE(text(blame, 2, BlameTrailPanel::OrigLineRole).toInt(), 4);
+        QCOMPARE(text(blame, 2, BlameTrailPanel::OrigPathRole).toString(), u"f.txt"_s);
+        QCOMPARE(text(blame, 2, BlameTrailPanel::PreviousShaRole).toString(), revisions[0].sha);
+
+        // Its commit, at the line: delta went, DELTA came
+        BlameTrailPanel commit;
+        commit.setProperty("previousSha", revisions[0].sha);
+        commit.setProperty("previousPath", u"f.txt"_s);
+        load(commit, BlameTrailPanel::Commit, revisions[1].sha, u"f.txt"_s, 4);
+        QTRY_VERIFY(!commit.busy() && commit.rowCount() > 0);
+        QCOMPARE(commit.author(), u"Bob"_s);
+        QCOMPARE(text(commit, 0, BlameTrailPanel::KindRole).toInt(), int(BlameTrailPanel::Hunk));
+        const int focus = commit.focusRow();
+        QCOMPARE(text(commit, focus).toString(), u"DELTA"_s);
+        QCOMPARE(text(commit, focus, BlameTrailPanel::KindRole).toInt(), int(BlameTrailPanel::Added));
+        int removed = -1;
+        for (int row = 0; row < commit.rowCount(); ++row) {
+            if (text(commit, row).toString() == "delta"_L1)
+                removed = row;
+        }
+        QVERIFY(removed >= 0);
+        QCOMPARE(text(commit, removed, BlameTrailPanel::KindRole).toInt(), int(BlameTrailPanel::Removed));
+        QCOMPARE(text(commit, removed, BlameTrailPanel::OldLineRole).toInt(), 4);
+
+        // The line it removed, in the file before: Ann's, where it begins
+        BlameTrailPanel before;
+        load(before, BlameTrailPanel::Blame, revisions[0].sha, u"f.txt"_s, 4);
+        QTRY_VERIFY(!before.busy() && before.rowCount() == 5);
+        QCOMPARE(text(before, before.focusRow()).toString(), u"delta"_s);
+        QCOMPARE(text(before, 3, BlameTrailPanel::AuthorRole).toString(), u"Ann"_s);
+        QVERIFY(text(before, 3, BlameTrailPanel::PreviousShaRole).toString().isEmpty());
+
+        // Where the file begins, the commit adds all of it
+        BlameTrailPanel first;
+        load(first, BlameTrailPanel::Commit, revisions[0].sha, u"f.txt"_s, 4);
+        QTRY_VERIFY(!first.busy() && first.rowCount() == 6);
+        QCOMPARE(text(first, first.focusRow()).toString(), u"delta"_s);
     }
 
 private:

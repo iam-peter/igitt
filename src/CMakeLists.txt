@@ -36,6 +36,7 @@ qt_add_qml_module(igitt_core
         core/GitLabReview.h core/GitLabReview.cpp
         models/PlanModel.h models/PlanModel.cpp
         models/Timelapse.h models/Timelapse.cpp
+        models/BlameTrailPanel.h models/BlameTrailPanel.cpp
         models/ConflictResolver.h models/ConflictResolver.cpp
         models/FileTreeModel.h models/FileTreeModel.cpp
         models/CommitModel.h models/CommitModel.cpp
@@ -92,6 +93,7 @@ qt_add_qml_module(igitt_ui
         qml/AppSettings.qml
         qml/TimelapseWindow.qml
         qml/TimelapseView.qml
+        qml/BlameTrailView.qml
         qml/ConflictView.qml
         qml/Icons.qml
         qml/IconButton.qml

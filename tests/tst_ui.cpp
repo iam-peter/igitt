@@ -426,6 +426,51 @@ private slots:
             clickItem(lapseWindow, arrow);
             QTRY_COMPARE(lapse->rowCount(), rows);
         }
+        // The trail: a click on a line of the blame brings in its commit
+        // from the left; a click on a line of the commit, the blame before
+        {
+            clickItem(lapseWindow, findItem(lapseWindow->contentItem(), u"showFlow"_s));
+            clickItem(lapseWindow, findItem(lapseWindow->contentItem(), u"showTrail"_s));
+            QQuickItem *trail = nullptr;
+            QTRY_VERIFY((trail = findItem(lapseWindow->contentItem(), u"blameTrail"_s)));
+            QVERIFY(!findItem(lapseWindow->contentItem(), u"timelapseLines"_s));
+            QTRY_COMPARE(trail->property("count").toInt(), 1);
+            const auto rowsOf = [&](int panel) -> QQuickItem * {
+                QQuickItem *item = findItem(trail, u"trailPanel%1"_s.arg(panel));
+                return item ? findItem(item, u"trailRows"_s) : nullptr;
+            };
+            const auto clickRow = [&](int panel, int row) {
+                QQuickItem *rows = rowsOf(panel);
+                QVERIFY(rows);
+                QTRY_VERIFY(rows->property("count").toInt() > row);
+                QVERIFY(QQuickTest::qWaitForPolish(lapseWindow));
+                const qreal rowHeight = rows->property("contentHeight").toReal() / rows->property("count").toInt();
+                const qreal y = (row + 0.5) * rowHeight - (rows->property("contentY").toReal() - rows->property("originY").toReal());
+                QTest::mouseClick(lapseWindow, Qt::LeftButton, {}, rows->mapToScene({rows->width() / 2, y}).toPoint());
+            };
+            QQuickItem *blame = findItem(trail, u"trailPanel0"_s);
+            QVERIFY(blame);
+            QTRY_COMPARE(blame->width(), trail->width());
+            clickRow(0, 3);
+            QTRY_COMPARE(trail->property("count").toInt(), 2);
+            // Pushed aside, to the right half
+            QTRY_COMPARE(blame->x(), trail->width() / 2);
+            QTRY_VERIFY(rowsOf(1) && rowsOf(1)->property("count").toInt() > 1);
+            QCOMPARE(findItem(trail, u"trailPanel1"_s)->x(), 0.0);
+            // Any line of the commit leads on, as it has a file before it
+            // or is one it added
+            clickRow(1, 1);
+            QTRY_COMPARE(trail->property("count").toInt(), 3);
+            QTRY_VERIFY(rowsOf(2) && rowsOf(2)->property("count").toInt() > 0);
+            QTRY_COMPARE(findItem(trail, u"trailPanel2"_s)->x(), 0.0);
+            QTRY_COMPARE(findItem(trail, u"trailPanel1"_s)->x(), trail->width() / 2);
+            screenshot(lapseWindow, u"timelapse-trail"_s);
+            // Backspace takes the last step back
+            QTest::keyClick(lapseWindow, Qt::Key_Backspace);
+            QTRY_COMPARE(trail->property("count").toInt(), 2);
+            clickItem(lapseWindow, findItem(lapseWindow->contentItem(), u"showTrail"_s));
+            QTRY_VERIFY(findItem(lapseWindow->contentItem(), u"timelapseLines"_s));
+        }
         // Like dragging the slider and toggling, then closing mid-load.
         for (int r = 0; r < lapse->revisionCount(); ++r) {
             lapse->setRevision(r);
