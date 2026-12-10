@@ -66,6 +66,10 @@ Pane {
     // Commits marked with Ctrl+click; and those in the order they were
     // made, oldest first, as the graph lists them newest first
     property var picked: []
+    // What the graph is narrowed to, for the chip that says so; empty if
+    // it shows every commit
+    property string focusLabel
+    signal focusCleared()
     function oldestFirst(shas: var): var {
         return shas.slice().sort((a, b) => view.repo.commits.rowOf(b) - view.repo.commits.rowOf(a))
     }
@@ -526,8 +530,64 @@ Pane {
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Regular expressions")
                 }
+                // The graph narrowed to a file's commits: says so, and
+                // shows every commit again
+                Rectangle {
+                    objectName: "historyFocusChip"
+                    visible: view.focusLabel !== ""
+                    implicitWidth: chipRow.implicitWidth + 12
+                    implicitHeight: chipRow.implicitHeight + 6
+                    Layout.maximumWidth: 420
+                    radius: height / 2
+                    color: Qt.alpha(Styles.TokenInterface.semantics.info_default, 0.16)
+                    border.width: 1
+                    border.color: Qt.alpha(Styles.TokenInterface.semantics.info_default, 0.6)
+
+                    RowLayout {
+                        id: chipRow
+
+                        anchors.fill: parent
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 4
+                        spacing: 4
+
+                        Icon {
+                            name: "history"
+                            size: 14
+                            color: Styles.TokenInterface.semantics.info_default
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: view.focusLabel
+                            textFormat: Text.PlainText
+                            elide: Text.ElideMiddle
+                        }
+                        Item {
+                            objectName: "historyFocusClear"
+                            implicitWidth: 18
+                            implicitHeight: 18
+
+                            Icon {
+                                anchors.centerIn: parent
+                                name: "x"
+                                size: 12
+                                opacity: clearHover.hovered ? 1 : 0.6
+                            }
+                            HoverHandler {
+                                id: clearHover
+                                cursorShape: Qt.PointingHandCursor
+                            }
+                            TapHandler {
+                                onTapped: view.focusCleared()
+                            }
+                            ToolTip.visible: clearHover.hovered
+                            ToolTip.delay: 500
+                            ToolTip.text: qsTr("Show every commit again, and the diff in place of the time-lapse")
+                        }
+                    }
+                }
                 Label {
-                    visible: view.repo.commits.searching
+                    visible: view.repo.commits.searching && view.focusLabel === ""
                     text: view.repo.commits.searchError !== "" ? view.repo.commits.searchError
                         : view.repo.commits.searchingCode ? qsTr("Searching the code…")
                         : view.repo.commits.matchCount === 0 ? qsTr("No results")

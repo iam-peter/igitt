@@ -123,9 +123,78 @@ Item {
         onActivated: lapse.revision = lapse.revisionCount - 1
     }
 
+    // Below the graph, Escape goes back to the diff, unless it is typing
+    // somewhere (a text field has its own use for it)
+    Shortcut {
+        sequence: "Escape"
+        enabled: view.embedded && view.active
+                 && !(view.Window.activeFocusItem && view.Window.activeFocusItem.inputMethodComposing !== undefined)
+        onActivated: view.closeRequested()
+    }
+
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
+
+        // Below the graph, where the diff otherwise is: what this is, of
+        // which file, and the way back
+        Rectangle {
+            objectName: "timelapseTitle"
+            Layout.fillWidth: true
+            visible: view.embedded
+            implicitHeight: titleRow.implicitHeight + 8
+            color: Qt.alpha(view.ageColor, 0.14)
+
+            Rectangle {
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: 1
+                color: Qt.alpha(view.ageColor, 0.5)
+            }
+            RowLayout {
+                id: titleRow
+
+                anchors.fill: parent
+                anchors.leftMargin: 10
+                anchors.rightMargin: 6
+                spacing: 8
+
+                Icon {
+                    name: "history"
+                    color: view.ageColor
+                }
+                Label {
+                    text: qsTr("Time-lapse")
+                    font.bold: true
+                    color: view.ageColor
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: view.path
+                    textFormat: Text.PlainText
+                    font.family: view.monoFont.family
+                    elide: Text.ElideMiddle
+                }
+                IconButton {
+                    objectName: "timelapsePopOut"
+                    iconName: "external-link"
+                    text: qsTr("Open in Window")
+                    onClicked: view.popOutRequested()
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 500
+                    ToolTip.text: qsTr("Move the time-lapse into a window of its own, and show the diff here again")
+                }
+                IconButton {
+                    objectName: "timelapseClose"
+                    iconName: "x"
+                    text: qsTr("Back to Diff")
+                    onClicked: view.closeRequested()
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 500
+                    ToolTip.text: qsTr("Close the time-lapse and show the diff of the selected commit, with every commit in the graph (Esc)")
+                }
+            }
+        }
 
         ToolBar {
             Layout.fillWidth: true
@@ -176,13 +245,6 @@ Item {
                     onClicked: lapse.revision = lapse.revisionCount - 1
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Newest revision (End)")
-                }
-                Label {
-                    visible: view.embedded
-                    text: view.path
-                    font.bold: true
-                    elide: Text.ElideMiddle
-                    Layout.maximumWidth: 360
                 }
                 Label {
                     text: lapse.revisionCount > 0 ? qsTr("Revision %1 of %2").arg(lapse.revision + 1).arg(lapse.revisionCount)
@@ -251,25 +313,6 @@ Item {
                 Label {
                     text: qsTr("newer")
                     opacity: 0.7
-                }
-                ToolSeparator {
-                    visible: view.embedded
-                }
-                IconButton {
-                    objectName: "timelapsePopOut"
-                    visible: view.embedded
-                    iconName: "external-link"
-                    onClicked: view.popOutRequested()
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Open in a window of its own")
-                }
-                IconButton {
-                    objectName: "timelapseClose"
-                    visible: view.embedded
-                    iconName: "x"
-                    onClicked: view.closeRequested()
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Back to the diff")
                 }
             }
         }

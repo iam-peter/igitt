@@ -310,6 +310,37 @@ private slots:
         QCOMPARE(window->findChild<QQuickItem *>(u"historyList"_s)->property("currentIndex").toInt(),
                  repo->commits()->rowOf(newest));
         screenshot(window, u"file-history"_s);
+        // It says what it is, of which file, and the graph says it is
+        // narrowed to that file
+        QVERIFY(findItem(fileHistory, u"timelapseTitle"_s));
+        QQuickItem *chip = findItem(window->contentItem(), u"historyFocusChip"_s);
+        QVERIFY(chip);
+        QVERIFY(findItem(chip, u"historyFocusClear"_s));
+        // The chip's x goes back to every commit and the diff
+        click(window, u"historyFocusClear"_s);
+        QTRY_VERIFY(!findItem(window->contentItem(), u"historyTimelapse"_s));
+        QVERIFY(!repo->commits()->focused());
+        QVERIFY(!findItem(window->contentItem(), u"historyFocusChip"_s));
+        // and so does Escape, though not while typing in the filter
+        clickItem(window, match);
+        QTRY_VERIFY((fileHistory = findItem(window->contentItem(), u"historyTimelapse"_s)));
+        QTRY_VERIFY(repo->commits()->focused());
+        auto *filter = findItem(window->contentItem(), u"fileFilter"_s);
+        filter->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTest::qWait(50);
+        QVERIFY(findItem(window->contentItem(), u"historyTimelapse"_s));
+        fileHistory->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!findItem(window->contentItem(), u"historyTimelapse"_s));
+        QVERIFY(!repo->commits()->focused());
+        // Its filter typed away by Escape: in again
+        filter->setProperty("text", u"feature"_s);
+        QTRY_VERIFY(matches->property("count").toInt() == 1);
+        QTRY_VERIFY(QMetaObject::invokeMethod(matches, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, match), Q_ARG(int, 0))
+                    && match);
+        clickItem(window, match);
+        QTRY_VERIFY((fileHistory = findItem(window->contentItem(), u"historyTimelapse"_s)));
         // Out into a window of its own, which leaves the diff below the graph
         click(window, u"timelapsePopOut"_s);
         QQuickWindow *featureLapse = nullptr;

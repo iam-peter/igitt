@@ -1990,6 +1990,8 @@ ApplicationWindow {
                     HistoryView {
                         id: history
                         repo: repo
+                        focusLabel: root.historyFile !== "" ? qsTr("Only commits of %1").arg(root.historyFile) : ""
+                        onFocusCleared: root.closeFileHistory()
                         onFoldRequested: sha => root.requestFold(sha)
                         onComposeRequested: sha => root.editInCompose(sha)
                         onBranchRequested: (sha, subject) => branchDialog.create(sha, subject)
