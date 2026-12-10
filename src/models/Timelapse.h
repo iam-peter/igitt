@@ -61,6 +61,7 @@ public:
         BottomRole, // there is none: its commit only added there
         SeamRole,   // the deleted lines hidden before the row
         OpenSeamRole, // a deleted line shown by its seam alone
+        OrigLineRole, // the line as the revision of its blame has it, 1-based
     };
 
     explicit Timelapse(QObject *parent = nullptr);

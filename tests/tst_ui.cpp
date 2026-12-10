@@ -2806,6 +2806,24 @@ private slots:
         clickItem(window, blame);
         QTRY_COMPARE(lapse->revision(), 0);
         QTRY_VERIFY(!lapse->busy() && lapse->rowCount() == 5);
+        // The jump shows: c is marked where it arrived, and the way back
+        QTRY_COMPARE(lines->property("markedLine").toReal(), 2.0);
+        QQuickItem *mark = nullptr;
+        QTRY_VERIFY((mark = partOf(2, u"jumpMark"_s)));
+        QVERIFY(!partOf(1, u"jumpMark"_s));
+        auto *back = findItem(window->contentItem(), u"jumpBack"_s);
+        QVERIFY(back);
+        QVERIFY(back->property("text").toString().contains("line 3"_L1));
+        screenshot(window, u"timelapse-jump"_s);
+        // and back again, to the line it came from: d, where c was
+        clickItem(window, back);
+        QTRY_COMPARE(lapse->revision(), 1);
+        QTRY_VERIFY(!lapse->busy() && lapse->rowCount() == 5);
+        QTRY_COMPARE(lines->property("markedLine").toReal(), 2.0);
+        QTRY_VERIFY(!findItem(window->contentItem(), u"jumpBack"_s));
+        // Stepping on by hand leaves nothing marked
+        lapse->setRevision(0);
+        QTRY_COMPARE(lines->property("markedLine").toReal(), -1.0);
 
         // Hidden, it leaves a seam before d
         lapse->setRevision(1);

@@ -486,6 +486,7 @@ QVariant Timelapse::data(const QModelIndex &index, int role) const
         return line.sha.isEmpty() || line.previousSha.isEmpty() || (block && block->empty);
     }
     case SeamRole: return int(line.hidden.size());
+    case OrigLineRole: return line.origLine;
     case OpenSeamRole:
         return std::any_of(m_blocks.cbegin(), m_blocks.cend(),
                            [&](const Block &b) { return b.seam && b.id == line.block; });
@@ -509,5 +510,6 @@ QHash<int, QByteArray> Timelapse::roleNames() const
         {BottomRole, "lowest"},
         {SeamRole, "seam"},
         {OpenSeamRole, "openSeam"},
+        {OrigLineRole, "origLine"},
     };
 }

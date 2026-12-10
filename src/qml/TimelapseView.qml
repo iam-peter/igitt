@@ -44,6 +44,41 @@ Item {
         lapse.revision = Math.max(0, Math.min(lapse.revisionCount - 1, lapse.revision + delta))
     }
 
+    // The jumps a click on a line's blame made, to go back along: each
+    // the revision it left and its line (0-based) that was clicked
+    property var jumps: []
+    // Lights up as the revision changes by a jump, then fades
+    property real jumpGlow: 0
+
+    // To the revision of a line's blame, at the line as it has it there
+    function jumpTo(revision: int, line: real, fromLine: real) {
+        if (revision !== lapse.revision) {
+            jumps = jumps.concat([{revision: lapse.revision, line: fromLine}])
+            lines.arriveAt(line)
+            lapse.revision = revision
+            glow.restart()
+        } else {
+            lines.arriveAt(line)
+            lines.placeAgain()
+        }
+    }
+    function jumpBack() {
+        if (jumps.length === 0)
+            return
+        const last = jumps[jumps.length - 1]
+        jumps = jumps.slice(0, -1)
+        lines.arriveAt(last.line)
+        lapse.revision = last.revision
+        glow.restart()
+    }
+
+    SequentialAnimation {
+        id: glow
+        NumberAnimation { target: view; property: "jumpGlow"; to: 1; duration: 120 }
+        PauseAnimation { duration: 500 }
+        NumberAnimation { target: view; property: "jumpGlow"; to: 0; duration: 900; easing.type: Easing.InQuad }
+    }
+
     Timelapse {
         id: lapse
         workDir: view.workDir
@@ -71,6 +106,11 @@ Item {
         sequence: "Right"
         enabled: view.active
         onActivated: view.step(1)
+    }
+    Shortcut {
+        sequence: "Alt+Left"
+        enabled: view.active && view.jumps.length > 0
+        onActivated: view.jumpBack()
     }
     Shortcut {
         sequence: "Home"
@@ -277,6 +317,12 @@ Item {
                         text: view.current ? view.current.shortSha : ""
                         font.family: view.monoFont.family
                         font.bold: true
+                        leftPadding: 3
+                        rightPadding: 3
+                        background: Rectangle {
+                            radius: 3
+                            color: Qt.alpha(Styles.TokenInterface.semantics.warning_default, 0.45 * view.jumpGlow)
+                        }
                     }
                     Label {
                         text: view.current ? `${view.current.author} · ${view.current.date}` : ""
@@ -293,6 +339,23 @@ Item {
                         visible: view.current !== null && view.current.path !== view.path
                         text: view.current ? qsTr("as %1").arg(view.current.path) : ""
                         opacity: 0.7
+                    }
+                    // The way back from a jump by blame
+                    Button {
+                        readonly property var from: view.jumps.length > 0 ? view.jumps[view.jumps.length - 1] : null
+
+                        objectName: "jumpBack"
+                        visible: from !== null
+                        flat: true
+                        icon.source: Icons.source("undo-2")
+                        icon.color: palette.buttonText
+                        text: from ? qsTr("Back to %1, line %2").arg(lapse.revisions[from.revision].shortSha.substring(0, 8))
+                                                                    .arg(Math.floor(from.line) + 1)
+                                   : ""
+                        onClicked: view.jumpBack()
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 500
+                        ToolTip.text: qsTr("Back to the revision you followed a line from (Alt+Left)")
                     }
                 }
             }
@@ -458,13 +521,38 @@ Item {
                 // next (Timelapse::mapLine()), instead of the start
                 property int shownRevision: -1
                 property real keptLine: -1
+                // Where a jump goes: the line (0-based) of the revision on
+                // its way, to center and light up, in place of keptLine
+                property real arrivingLine: -1
+                // The line arrived at, marked until the revision changes
+                // otherwise, and its light, fading
+                property real markedLine: -1
+                property real markLight: 0
+
+                function arriveAt(line: real) {
+                    arrivingLine = line
+                }
+
+                SequentialAnimation {
+                    id: markFade
+                    NumberAnimation { target: lines; property: "markLight"; to: 1; duration: 100 }
+                    PauseAnimation { duration: 700 }
+                    NumberAnimation { target: lines; property: "markLight"; to: 0.25; duration: 1200; easing.type: Easing.InQuad }
+                }
 
                 function keepPlace() {
                     if (keptLine < 0 && shownRevision >= 0 && count > 0)
                         keptLine = lapse.lineAt(firstRow)
                 }
                 function placeAgain() {
-                    if (keptLine >= 0) {
+                    if (arrivingLine >= 0) {
+                        const line = Math.floor(arrivingLine)
+                        Qt.callLater(() => {
+                            center(lapse.rowOf(line) + 0.5)
+                            markedLine = line
+                            markFade.restart()
+                        })
+                    } else if (keptLine >= 0) {
                         const line = lapse.mapLine(shownRevision, lapse.revision, keptLine)
                         // Once the new lines are laid out
                         Qt.callLater(() => {
@@ -474,12 +562,16 @@ Item {
                     }
                     shownRevision = lapse.revision
                     keptLine = -1
+                    arrivingLine = -1
                 }
 
                 Connections {
                     target: lapse
                     function onRevisionChanged() {
                         lines.keepPlace()
+                        // Not by a jump: nothing to mark
+                        if (lines.arrivingLine < 0)
+                            lines.markedLine = -1
                     }
                     function onShowDeletedChanged() {
                         lines.keepPlace()
@@ -491,6 +583,9 @@ Item {
                     function onRevisionsChanged() {
                         lines.shownRevision = -1
                         lines.keptLine = -1
+                        lines.arrivingLine = -1
+                        lines.markedLine = -1
+                        view.jumps = []
                     }
                 }
 
@@ -527,10 +622,13 @@ Item {
                     required property bool lowest
                     required property int seam
                     required property bool openSeam
+                    required property int origLine
                     required property int index
 
                     // Has an origin to go to and to peel
                     readonly property bool blamed: line.shortSha !== ""
+                    // Where a jump by blame arrived
+                    readonly property bool marked: !line.deleted && line.lineNo - 1 === lines.markedLine
 
                     width: lines.contentWidth
                     height: metrics.height + 4
@@ -595,7 +693,8 @@ Item {
                             font.family: view.monoFont.family
                             font.pointSize: view.monoFont.pointSize - 1
                             elide: Text.ElideRight
-                            opacity: line.revision === lapse.revision ? 1 : 0.65
+                            opacity: line.revision === lapse.revision || blameHover.hovered ? 1 : 0.65
+                            font.underline: blameHover.hovered && line.revision >= 0
                             color: blameHover.hovered && line.revision >= 0 ? Styles.TokenInterface.semantics.text_link : Styles.TokenInterface.semantics.text_default
 
                             HoverHandler {
@@ -604,7 +703,19 @@ Item {
                             }
                             TapHandler {
                                 enabled: line.revision >= 0
-                                onTapped: lapse.revision = line.revision
+                                onTapped: view.jumpTo(line.revision, line.origLine - 1, lapse.lineAt(line.index))
+                            }
+                            ToolTip.visible: blameHover.hovered && line.revision >= 0
+                            ToolTip.delay: 400
+                            ToolTip.text: {
+                                if (line.revision < 0)
+                                    return ""
+                                const r = lapse.revisions[line.revision]
+                                const what = line.deleted ? qsTr("Written in %1 · %2 · %3") : qsTr("Last changed in %1 · %2 · %3")
+                                return what.arg(r.shortSha).arg(r.author).arg(r.date) + "\n" + r.subject + "\n"
+                                       + (line.revision === lapse.revision ? qsTr("This revision: click to show the line")
+                                                                          : qsTr("Click to go to revision %1 of %2, at this line")
+                                                                            .arg(line.revision + 1).arg(lapse.revisionCount))
                             }
                         }
                         Label {
@@ -652,6 +763,23 @@ Item {
                             font.pointSize: view.monoFont.pointSize
                             font.strikeout: line.deleted
                             color: Styles.TokenInterface.semantics.text_default
+                        }
+                    }
+
+                    // The line a jump by blame arrived at: lit up, then
+                    // marked at its edge
+                    Rectangle {
+                        objectName: "jumpMark"
+                        visible: line.marked
+                        anchors.fill: parent
+                        color: Qt.alpha(Styles.TokenInterface.semantics.warning_default, 0.35 * lines.markLight)
+                        border.width: lines.markLight > 0.5 ? 1 : 0
+                        border.color: Styles.TokenInterface.semantics.warning_default
+
+                        Rectangle {
+                            width: 6
+                            height: parent.height
+                            color: Styles.TokenInterface.semantics.warning_default
                         }
                     }
 
