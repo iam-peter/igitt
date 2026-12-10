@@ -127,8 +127,11 @@ by name.
 A file picked there shows its history below the graph instead of the
 diff (see Time-lapse view), and the two go along: the graph dims the
 commits that left the file alone, a revision picked selects its commit,
-and a commit picked shows the file as it was then. The file's tool bar
-opens it in a window of its own, or closes it for the diff again.
+and a commit picked shows the file as it was then. A bar above it names
+the file; Open in Window moves it into a window of its own, and Back to
+Diff (or Escape) closes it for the diff again. While it is open, a chip
+beside the search says the graph shows only that file's commits; its x
+closes the time-lapse too.
 
 ## Time-lapse view
 
@@ -139,12 +142,34 @@ Perforce's: a slider through every revision
 of the file (following renames), and the file as it was at that revision
 with each line blamed to the revision that last changed it, shaded by
 age. The lines the revision added are green, the ones it edited orange,
-and the ones it deleted red and struck through; clicking a line's
-revision jumps there. The arrow keys step through the revisions, and
+and the ones it deleted red and struck through, each blamed to the
+revision that had written it. Clicking a line's revision jumps there:
+the line is centered and lit up as that revision has it, and the Back
+button beside the revision (or Alt+Left) returns to the line it came
+from. The arrow keys step
+through the revisions, and
 Play animates them; the lines in sight stay in sight, where the changes
 between the revisions put them. A minimap right of the code shows the whole file
 with the revision's changes in the same colors and the lines in sight;
 click or drag it to scroll.
+
+A file is the top of a stack of layers. The arrow before a line peels
+its commit off there: what that commit replaced shows above the line,
+struck out and indented, blamed in turn, and peels again, down to where
+the line first came in. With Show deleted lines off, a red seam is left
+where lines were deleted; click it to show just those.
+
+![The time-lapse of Timelapse.cpp with deleted lines hidden, one line peeled twice: above it the line its commit replaced, and above that the one before it](docs/screenshots/timelapse-layers.png)
+
+**Trail** follows a line back without leaving where it started. It shows
+the blame of the revision on display; a click on a line brings in, from
+the left, the commit that last changed it, pushing the blame aside. A
+click on a line of that commit brings in the blame of the file before
+it, at that line, to see who wrote a line it removed, and so on, the
+trail growing to the left as it goes back in time. Backspace, or the x
+of a panel, takes a step back.
+
+![The trail in Timelapse.cpp: a commit's diff on the right, and on the left the blame of the file before it, at the line the commit removed](docs/screenshots/timelapse-trail.png)
 
 Switch on **Flow** to see the file's whole history as a Sankey diagram.
 Each revision is a node as long as the file was then, line 1 at the top.
@@ -157,7 +182,7 @@ to show that revision; on the current one, a marker shows the lines in
 sight in the code, and clicking or dragging along it scrolls there. The
 wheel scrolls through the revisions, Ctrl+wheel zooms.
 
-![The History mode with the history of TimelapseWindow.qml below the graph: its flow through nine commits, the third one picked, above that revision's lines, added in green and deleted in red](docs/screenshots/flow.png)
+![The History mode with the time-lapse of TimelapseView.qml below the graph, which shows only that file's commits: its flow through fifteen commits, the second one picked, above that revision's lines, a deleted one in red blamed to the commit that wrote it](docs/screenshots/flow.png)
 
 ![The time-lapse of Repository.h in a window of its own, at the revision that moved git onto a background thread](docs/screenshots/timelapse.png)
 
